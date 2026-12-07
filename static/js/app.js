@@ -28,11 +28,12 @@ window.showToast = function(message, type = 'info', duration = 4000) {
 
     toast.innerHTML = `
         <div class="toast-icon">${iconSvg}</div>
-        <div class="toast-message">${message}</div>
+        <div class="toast-message"></div>
         <button type="button" class="toast-close" aria-label="Close">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
     `;
+    toast.querySelector('.toast-message').textContent = String(message);
 
     toast.querySelector('.toast-close').addEventListener('click', () => {
         removeToast(toast);
@@ -46,6 +47,10 @@ window.showToast = function(message, type = 'info', duration = 4000) {
     }, duration);
 };
 
+window.getCsrfToken = function() {
+    return document.querySelector('meta[name="csrf-token"]')?.content || '';
+};
+
 function removeToast(toast) {
     if (!toast || !toast.parentElement) return;
     toast.classList.add('toast-hiding');
@@ -56,6 +61,28 @@ function removeToast(toast) {
 
 // Auto dismiss existing flash toasts
 document.addEventListener('DOMContentLoaded', function() {
+    const themeToggles = document.querySelectorAll('.theme-toggle');
+    let savedTheme = 'light';
+    try { savedTheme = localStorage.getItem('nyayaai-theme') || 'light'; } catch (_) {}
+    document.documentElement.dataset.theme = savedTheme;
+    if (themeToggles.length) {
+        const syncThemeControl = () => {
+            const dark = document.documentElement.dataset.theme === 'dark';
+            themeToggles.forEach(toggle => {
+                toggle.setAttribute('aria-pressed', String(dark));
+                toggle.setAttribute('aria-label', `Switch to ${dark ? 'light' : 'dark'} theme`);
+                const label = toggle.querySelector('.theme-toggle-label');
+                if (label) label.textContent = toggle.classList.contains('public-theme-toggle') ? (dark ? 'Light' : 'Dark') : `${dark ? 'Light' : 'Dark'} appearance`;
+            });
+        };
+        syncThemeControl();
+        themeToggles.forEach(toggle => toggle.addEventListener('click', () => {
+            document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+                try { localStorage.setItem('nyayaai-theme', document.documentElement.dataset.theme); } catch (_) {}
+            syncThemeControl();
+        }));
+    }
+
     const existingToasts = document.querySelectorAll('.toast');
     existingToasts.forEach(toast => {
         setTimeout(() => {
@@ -102,6 +129,39 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (eyeOpen) eyeOpen.style.display = 'block';
                 if (eyeClosed) eyeClosed.style.display = 'none';
             }
+        });
+    });
+
+    const registerForm = document.getElementById('register-form');
+    if (registerForm) {
+        registerForm.addEventListener('submit', event => {
+            const password = registerForm.querySelector('[name="password"]');
+            const confirmation = registerForm.querySelector('[name="confirm_password"]');
+            if (password && confirmation && password.value !== confirmation.value) {
+                event.preventDefault();
+                if (window.showToast) window.showToast('Please make sure both passwords match.', 'error');
+                confirmation.focus();
+                return;
+            }
+        });
+    }
+
+    document.querySelectorAll('.auth-form').forEach(form => {
+        form.addEventListener('submit', event => {
+            const invalidField = Array.from(form.querySelectorAll('input[required]')).find(field => !field.checkValidity());
+            if (invalidField) {
+                event.preventDefault();
+                invalidField.reportValidity();
+                invalidField.focus();
+                return;
+            }
+            const submit = form.querySelector('[type="submit"]');
+            if (!submit || (form.id === 'register-form' && form.querySelector('[name="password"]')?.value !== form.querySelector('[name="confirm_password"]')?.value)) return;
+            submit.disabled = true;
+            submit.setAttribute('aria-busy', 'true');
+            submit.classList.add('is-submitting');
+            submit.dataset.originalText = submit.textContent.trim();
+            submit.textContent = form.id === 'register-form' ? 'Creating account…' : 'Signing in…';
         });
     });
 });

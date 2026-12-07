@@ -1,8 +1,11 @@
 import os
+import secrets
+import hmac
+import re
 from datetime import datetime
 from functools import wraps
 from flask import (Flask, render_template, request, redirect, url_for,
-                   session, flash, jsonify)
+                   session, flash, jsonify, abort)
 from werkzeug.security import generate_password_hash, check_password_hash
 from config import Config
 from database.db import (
@@ -10,17 +13,41 @@ from database.db import (
     get_user_by_username, get_user_by_email, create_user, get_user_by_id, update_user,
     create_conversation, get_conversations_by_user, get_conversation_by_id,
     delete_conversation, add_message, get_messages_by_conversation,
-    update_conversation_title, get_conversation_count,
+    get_conversation_count,
     save_document, get_documents_by_user, get_document_by_id,
     delete_document, get_document_count
 )
 from services.ai_service import get_ai_response, analyze_document
 from services.document_service import (
-    allowed_file, save_uploaded_file, extract_text, cleanup_file, get_file_extension
+    allowed_file, save_uploaded_file, extract_text, cleanup_file, get_file_extension,
+    validate_file_content,
 )
 
 app = Flask(__name__)
 app.config.from_object(Config)
+
+
+def _csrf_token():
+    token = session.get('csrf_token')
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session['csrf_token'] = token
+    return token
+
+
+@app.context_processor
+def inject_csrf_token():
+    return {'csrf_token': _csrf_token}
+
+
+@app.before_request
+def protect_state_changing_requests():
+    if request.method not in ('POST', 'PUT', 'PATCH', 'DELETE'):
+        return
+    expected = session.get('csrf_token', '')
+    supplied = request.form.get('csrf_token') or request.headers.get('X-CSRF-Token', '')
+    if not expected or not supplied or not hmac.compare_digest(expected, supplied):
+        abort(400)
 
 # ── Jinja2 filters ────────────────────────────────────────────────────────────
 
@@ -306,12 +333,16 @@ def register():
             flash('All fields are required.', 'error')
             return redirect(url_for('register'))
 
-        if len(username) < 3:
-            flash('Username must be at least 3 characters.', 'error')
+        if len(username) < 3 or len(username) > 50:
+            flash('Username must be between 3 and 50 characters.', 'error')
             return redirect(url_for('register'))
 
-        if len(password) < 6:
-            flash('Password must be at least 6 characters.', 'error')
+        if len(email) > 254 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email):
+            flash('Please enter a valid email address.', 'error')
+            return redirect(url_for('register'))
+
+        if len(password) < 8:
+            flash('Password must be at least 8 characters.', 'error')
             return redirect(url_for('register'))
 
         if password != confirm_password:
@@ -349,6 +380,7 @@ def login():
 
         user = get_user_by_username(username)
         if user and check_password_hash(user['password_hash'], password):
+            session.clear()
             session['user_id'] = user['id']
             session['username'] = user['username']
             return redirect(url_for('dashboard'))
@@ -357,7 +389,7 @@ def login():
     return render_template('login.html')
 
 
-@app.route('/logout')
+@app.route('/logout', methods=['POST'])
 def logout():
     session.clear()
     flash('You have been logged out.', 'success')
@@ -405,7 +437,7 @@ def chat_conversation(conv_id):
 @login_required
 def api_chat():
     data = request.get_json(silent=True)
-    if not data:
+    if not isinstance(data, dict):
         return jsonify({'error': 'Invalid request.'}), 400
 
     message_text = (data.get('message') or '').strip()
@@ -417,6 +449,16 @@ def api_chat():
 
     if len(message_text) > 4000:
         return jsonify({'error': 'Message is too long. Please keep it under 4000 characters.'}), 400
+
+    if conversation_id is not None and conversation_id != '':
+        try:
+            conversation_id = int(conversation_id)
+            if conversation_id < 1:
+                raise ValueError
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Invalid conversation ID.'}), 400
+    else:
+        conversation_id = None
 
     # Get or create conversation
     if not conversation_id:
@@ -504,6 +546,11 @@ def upload_document():
         original_name = file.filename
         file_ext = get_file_extension(filename)
 
+        validation_error = validate_file_content(filepath, file_ext)
+        if validation_error:
+            flash(validation_error, 'error')
+            return redirect(url_for('documents'))
+
         extracted_text, error = extract_text(filepath, filename)
 
         if error:
@@ -548,6 +595,8 @@ def api_analyze_document(doc_id):
 
     data = request.get_json(silent=True) or {}
     analysis_type = data.get('type', 'full')
+    if not isinstance(analysis_type, str):
+        return jsonify({'error': 'Invalid analysis type.'}), 400
 
     if not doc['extracted_text']:
         return jsonify({'error': 'No text available to analyze.'}), 400
@@ -600,8 +649,10 @@ def profile():
 
         if not username or not email:
             flash('Username and email are required.', 'error')
-        elif len(username) < 3:
-            flash('Username must be at least 3 characters.', 'error')
+        elif len(username) < 3 or len(username) > 50:
+            flash('Username must be between 3 and 50 characters.', 'error')
+        elif len(email) > 254 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email):
+            flash('Please enter a valid email address.', 'error')
         else:
             existing_u = get_user_by_username(username)
             if existing_u and existing_u['id'] != user['id']:
@@ -629,6 +680,14 @@ def page_not_found(e):
     return render_template('404.html'), 404
 
 
+@app.errorhandler(400)
+def bad_request(e):
+    message = 'Invalid or expired request. Please refresh and try again.'
+    if request.is_json or request.path.startswith('/api/'):
+        return jsonify({'error': message}), 400
+    return render_template('400.html'), 400
+
+
 @app.errorhandler(413)
 def file_too_large(e):
     flash('File too large. Maximum upload size is 10MB.', 'error')
@@ -646,4 +705,4 @@ def internal_server_error(e):
 
 
 if __name__ == '__main__':
-    app.run(debug=True, port=5000)
+    app.run(debug=app.config['DEBUG'], port=int(os.getenv('PORT', '5000')))

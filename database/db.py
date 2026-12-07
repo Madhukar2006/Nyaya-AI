@@ -1,12 +1,15 @@
 import sqlite3
 import os
-from flask import g
-from config import Config
+from flask import current_app, g
 
 
 def get_db():
     if 'db' not in g:
-        g.db = sqlite3.connect(Config.DATABASE_PATH, detect_types=sqlite3.PARSE_DECLTYPES)
+        g.db = sqlite3.connect(
+            current_app.config['DATABASE_PATH'],
+            detect_types=sqlite3.PARSE_DECLTYPES,
+            timeout=10,
+        )
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
     return g.db
@@ -19,7 +22,7 @@ def close_db(e=None):
 
 
 def init_db(app):
-    db_dir = os.path.dirname(Config.DATABASE_PATH)
+    db_dir = os.path.dirname(app.config['DATABASE_PATH'])
     if not os.path.exists(db_dir):
         os.makedirs(db_dir)
 
@@ -95,15 +98,6 @@ def get_conversation_by_id(conversation_id, user_id):
         "SELECT * FROM conversations WHERE id = ? AND user_id = ?",
         (conversation_id, user_id)
     ).fetchone()
-
-
-def update_conversation_title(conversation_id, user_id, title):
-    db = get_db()
-    db.execute(
-        "UPDATE conversations SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?",
-        (title, conversation_id, user_id)
-    )
-    db.commit()
 
 
 def delete_conversation(conversation_id, user_id):

@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: nyayaai-demo
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn wsgi:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: APP_ENV
+        value: production
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: SECRET_KEY
+        generateValue: true
+      - key: GROQ_API_KEY
+        sync: false
+      - key: NYAYAAI_DATA_DIR
+        value: /tmp/nyayaai-data
+      - key: DATABASE_PATH
+        value: /tmp/nyayaai-data/nyayaai.db
+      - key: UPLOAD_FOLDER
+        value: /tmp/nyayaai-data/uploads

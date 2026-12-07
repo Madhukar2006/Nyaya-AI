@@ -27,6 +27,16 @@ document.addEventListener('DOMContentLoaded', function() {
     const toggleConvDrawer = document.getElementById('toggle-conv-drawer');
     const convSidebar = document.getElementById('chat-history-sidebar');
 
+    if (messageInput) {
+        const syncComposerHint = () => {
+            messageInput.placeholder = window.innerWidth <= 520
+                ? 'Ask NyayaAI a question…'
+                : 'Ask NyayaAI anything… (Enter to send, Shift+Enter for new line)';
+        };
+        syncComposerHint();
+        window.addEventListener('resize', syncComposerHint, {passive: true});
+    }
+
     // Auto-scroll on initial load
     scrollToBottom();
 
@@ -97,7 +107,12 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Copy response buttons (for pre-rendered messages)
+    document.querySelectorAll('.message-assistant .message-bubble').forEach(bubble => {
+        bubble.innerHTML = formatMarkdown(bubble.textContent || '');
+        bubble.dataset.markdownRendered = 'true';
+    });
     initCopyButtons();
+    requestAnimationFrame(scrollToBottom);
 
     function submitUserMessage() {
         if (isSending) return;
@@ -125,7 +140,7 @@ document.addEventListener('DOMContentLoaded', function() {
         // Send to Flask API
         fetch('/api/chat', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.getCsrfToken() },
             body: JSON.stringify({
                 message: text,
                 conversation_id: currentConversationId
@@ -369,95 +384,171 @@ document.addEventListener('DOMContentLoaded', function() {
  */
 function formatMarkdown(text) {
     if (!text) return '';
-
-    // Split text into lines for block-level parsing
-    let lines = text.split('\n');
+    const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
     let html = '';
-    let inList = false;
-    let listType = ''; // 'ul' or 'ol'
+    let i = 0;
+    const listStack = [];
 
-    for (let i = 0; i < lines.length; i++) {
-        let line = lines[i];
+    const closeLists = () => {
+        while (listStack.length) {
+            const list = listStack.pop();
+            if (list.itemOpen) html += '</li>';
+            html += `</${list.tag}>`;
+        }
+    };
+    const listMatch = line => line.match(/^(\s*)([-+*]|\d+[.)])\s+(.+)$/);
+    const listTag = marker => /^\d/.test(marker) ? 'ol' : 'ul';
+    const isTableStart = index => index + 1 < lines.length && lines[index].includes('|') && /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[index + 1]);
+    const isBlockStart = index => listMatch(lines[index]) || /^\s*```/.test(lines[index]) || /^\s{0,3}#{1,6}\s/.test(lines[index]) || /^\s*>/.test(lines[index]) || /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(lines[index]) || isTableStart(index);
+    const splitRow = line => {
+        let value = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+        return value.split(/(?<!\\)\|/).map(cell => cell.replace(/\\\|/g, '|').trim());
+    };
 
-        // Check for disclaimer line
-        if (line.includes('⚖️ NyayaAI provides general legal information only') || line.includes('⚖️ NyayaAI provides general legal information')) {
-            if (inList) { html += `</${listType}>`; inList = false; }
-            html += `<div class="message-disclaimer-box"><span class="disclaimer-badge">Disclaimer</span>${escapeHtml(line)}</div>`;
+    while (i < lines.length) {
+        const line = lines[i];
+        if (!line.trim()) { closeLists(); i++; continue; }
+
+        const fence = line.match(/^\s*```\s*([\w+#.-]*)\s*$/);
+        if (fence) {
+            closeLists();
+            const code = [];
+            i++;
+            while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) code.push(lines[i++]);
+            if (i < lines.length) i++;
+            const language = fence[1] ? escapeHtml(fence[1].slice(0, 24)) : 'Text';
+            html += `<div class="chat-code-block"><div class="chat-code-toolbar"><span>${language}</span><button type="button" class="code-copy-btn">Copy code</button></div><pre><code>${escapeHtml(code.join('\n'))}</code></pre></div>`;
             continue;
         }
 
-        // Headings
-        if (line.startsWith('### ')) {
-            if (inList) { html += `</${listType}>`; inList = false; }
-            html += `<h4>${inlineFormat(line.slice(4))}</h4>`;
-            continue;
-        } else if (line.startsWith('## ')) {
-            if (inList) { html += `</${listType}>`; inList = false; }
-            html += `<h3>${inlineFormat(line.slice(3))}</h3>`;
-            continue;
-        } else if (line.startsWith('# ')) {
-            if (inList) { html += `</${listType}>`; inList = false; }
-            html += `<h3>${inlineFormat(line.slice(2))}</h3>`;
+        if (i + 1 < lines.length && line.includes('|') && /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[i + 1])) {
+            closeLists();
+            const headers = splitRow(line);
+            i += 2;
+            const rows = [];
+            while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(splitRow(lines[i++]));
+            html += '<div class="chat-table-wrap"><table class="chat-response-table"><thead><tr>';
+            headers.forEach(cell => { html += `<th>${inlineFormat(cell)}</th>`; });
+            html += '</tr></thead><tbody>';
+            rows.forEach(row => {
+                html += '<tr>';
+                headers.forEach((_, index) => { html += `<td>${inlineFormat(row[index] || '')}</td>`; });
+                html += '</tr>';
+            });
+            html += '</tbody></table></div>';
             continue;
         }
 
-        // Numbered list (e.g. "1. ")
-        const numMatch = line.match(/^(\d+)\.\s+(.+)$/);
-        if (numMatch) {
-            if (!inList || listType !== 'ol') {
-                if (inList) html += `</${listType}>`;
-                html += '<ol class="chat-ol">';
-                inList = true;
-                listType = 'ol';
+        const quote = line.match(/^\s*>\s?(.*)$/);
+        if (quote) {
+            closeLists();
+            const quoted = [];
+            while (i < lines.length) {
+                const match = lines[i].match(/^\s*>\s?(.*)$/);
+                if (!match) break;
+                quoted.push(match[1]); i++;
             }
-            html += `<li>${inlineFormat(numMatch[2])}</li>`;
+            html += `<blockquote>${formatMarkdown(quoted.join('\n'))}</blockquote>`;
             continue;
         }
 
-        // Unordered bullet list (e.g. "- ", "* ", "• ")
-        const bulletMatch = line.match(/^[-*•]\s+(.+)$/);
-        if (bulletMatch) {
-            if (!inList || listType !== 'ul') {
-                if (inList) html += `</${listType}>`;
-                html += '<ul class="chat-ul">';
-                inList = true;
-                listType = 'ul';
+        const heading = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+        if (heading) {
+            closeLists();
+            const level = Math.min(heading[1].length + 1, 5);
+            const title = heading[2];
+            const warning = /\b(warning|important|caution|urgent|note)\b/i.test(title);
+            html += warning
+                ? `<div class="legal-response-callout"><strong>${inlineFormat(title)}</strong></div>`
+                : `<h${level}>${inlineFormat(title)}</h${level}>`;
+            i++; continue;
+        }
+
+        if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+            closeLists(); html += '<hr>'; i++; continue;
+        }
+
+        const item = listMatch(line);
+        if (item) {
+            const indent = item[1].replace(/\t/g, '    ').length;
+            const tag = listTag(item[2]);
+            while (listStack.length && indent < listStack[listStack.length - 1].indent) {
+                const list = listStack.pop();
+                if (list.itemOpen) html += '</li>';
+                html += `</${list.tag}>`;
             }
-            html += `<li>${inlineFormat(bulletMatch[1])}</li>`;
-            continue;
+            let current = listStack[listStack.length - 1];
+            if (!current || indent > current.indent) {
+                html += `<${tag} class="chat-${tag}">`;
+                listStack.push({indent, tag, itemOpen: false});
+                current = listStack[listStack.length - 1];
+            } else {
+                if (current.itemOpen) html += '</li>';
+                if (current.tag !== tag) {
+                    html += `</${current.tag}><${tag} class="chat-${tag}">`;
+                    current.tag = tag;
+                }
+            }
+            html += `<li>${inlineFormat(item[3])}`;
+            current.itemOpen = true;
+            i++; continue;
         }
 
-        // Regular line
-        if (inList) {
-            html += `</${listType}>`;
-            inList = false;
-        }
-
-        const trimmed = line.trim();
-        if (trimmed.length === 0) {
-            html += '<div class="paragraph-gap"></div>';
+        closeLists();
+        if (/^\s*>/.test(line)) { i++; continue; }
+        const paragraph = [line.trim()];
+        i++;
+        while (i < lines.length && lines[i].trim() && !isBlockStart(i)) paragraph.push(lines[i++].trim());
+        const content = paragraph.join(' ');
+        if (content.includes('⚖️ NyayaAI provides general legal information')) {
+            html += `<div class="message-disclaimer-box"><span class="disclaimer-badge">Disclaimer</span>${inlineFormat(content)}</div>`;
         } else {
-            html += `<p>${inlineFormat(trimmed)}</p>`;
+            html += `<p>${inlineFormat(content)}</p>`;
         }
     }
-
-    if (inList) {
-        html += `</${listType}>`;
-    }
-
+    closeLists();
     return html;
 }
 
 function inlineFormat(text) {
-    let safe = escapeHtml(text);
-    // Bold: **text**
+    const codeParts = [];
+    const linkParts = [];
+    let source = String(text || '').replace(/`([^`]+)`/g, (_, code) => {
+        const index = codeParts.push(code) - 1;
+        return `\u0000CODE${index}\u0000`;
+    });
+    source = source.replace(/\[([^\]]+)\]\(([^\s)]+)\)/gi, (match, label, href) => {
+        try {
+            const url = new URL(href);
+            if (!['http:', 'https:'].includes(url.protocol)) return escapeHtml(label);
+            const index = linkParts.push({label, href: url.href}) - 1;
+            return `\u0000LINK${index}\u0000`;
+        } catch (_) {
+            return escapeHtml(label);
+        }
+    });
+    let safe = escapeHtml(source);
     safe = safe.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-    // Italic: *text*
     safe = safe.replace(/(^|[^*])\*([^*]+?)\*([^*]|$)/g, '$1<em>$2</em>$3');
-    // Inline code: `code`
-    safe = safe.replace(/`([^`]+)`/g, '<code>$1</code>');
+    linkParts.forEach((link, index) => {
+        safe = safe.replace(`\u0000LINK${index}\u0000`, `<a href="${escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link.label)}</a>`);
+    });
+    codeParts.forEach((code, index) => {
+        safe = safe.replace(`\u0000CODE${index}\u0000`, `<code>${escapeHtml(code)}</code>`);
+    });
     return safe;
 }
+
+document.addEventListener('click', event => {
+    const button = event.target.closest('.code-copy-btn');
+    if (!button) return;
+    const code = button.closest('.chat-code-block')?.querySelector('code')?.textContent || '';
+    navigator.clipboard.writeText(code).then(() => {
+        const previous = button.textContent;
+        button.textContent = 'Copied';
+        setTimeout(() => { button.textContent = previous; }, 1600);
+    }).catch(() => { button.textContent = 'Copy unavailable'; });
+});
 
 function escapeHtml(str) {
     if (!str) return '';

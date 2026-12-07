@@ -54,7 +54,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
             fetch(`/api/document/${docId}/analyze`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.getCsrfToken() },
                 body: JSON.stringify({ type: currentMode })
             })
             .then(res => {

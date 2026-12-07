@@ -14,6 +14,7 @@
     <!-- Drag & Drop Upload Zone -->
     <div class="upload-container-card">
         <form method="POST" action="{{ url_for('upload_document') }}" enctype="multipart/form-data" id="doc-upload-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="dropzone-area" id="dropzone-area">
                 <input type="file" name="file" id="doc-file-input" class="file-hidden-input" accept=".pdf,.docx,.txt,.md" required>
                 <div class="dropzone-icon">
@@ -207,7 +208,7 @@
             const docId = this.dataset.id;
             if (!confirm('Are you sure you want to delete this document?')) return;
 
-            fetch(`/api/document/${docId}/delete`, { method: 'POST' })
+            fetch(`/api/document/${docId}/delete`, { method: 'POST', headers: { 'X-CSRF-Token': window.getCsrfToken() } })
             .then(res => res.json())
             .then(data => {
                 if (data.success) {

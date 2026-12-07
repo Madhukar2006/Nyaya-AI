@@ -1,237 +1,90 @@
-# NyayaAI — AI-Powered Legal Assistance & Document Intelligence System
+# NyayaAI — AI Legal Information Assistant
 
-> **NyayaAI provides general legal information and is not a substitute for professional legal advice.**
+NyayaAI is a Flask application for general legal information about Indian law. It includes account registration and login, private chat history, legal topic pages, document text extraction and Groq-powered analysis, and a responsive web interface.
 
----
+> NyayaAI provides general legal information only. It is not a substitute for advice from a qualified lawyer.
 
-## Problem Statement
+## Stack
 
-Access to legal knowledge in India is often limited by cost, language barriers, and lack of awareness. NyayaAI bridges this gap by providing a conversational AI interface that explains legal concepts, helps users understand their rights, and guides them through common legal situations — in English, Hindi, and Hinglish.
+- Python 3.11+
+- Flask and SQLite
+- Groq API through the official `groq` Python SDK
+- Werkzeug password hashing
+- PDF, DOCX, TXT, and Markdown text extraction
+- Jinja templates, CSS, and vanilla JavaScript
 
----
+## Run locally on Windows
 
-## Features
+1. Install Python 3.11 or newer.
+2. Open PowerShell in this project folder and create an environment:
 
-- **AI Legal Chatbot** — Conversational Q&A powered by OpenAI GPT
-- **Multi-language Support** — English, Hindi, and Hinglish
-- **Chat History** — All conversations saved per user, viewable and deleteable
-- **Document Intelligence** — Upload PDF legal documents for AI-powered analysis
-- **Legal Library** — Browse common legal topics with practical guidance
-- **User Authentication** — Register, login, logout with secure password hashing
-- **Session-based Auth** — Protected routes, per-user data isolation
-- **Responsive UI** — Clean chatbot interface with suggestion buttons
+   ```powershell
+   py -3.11 -m venv .venv
+   .venv\Scripts\Activate.ps1
+   python -m pip install -r requirements.txt
+   Copy-Item .env.example .env
+   ```
 
----
+3. Edit `.env`: set `GROQ_API_KEY` and replace `SECRET_KEY` with a long random value. Keep `.env` private.
+4. Start the app with `python app.py`, or double-click `Run.bat`. Open <http://127.0.0.1:5000>.
 
-## Technology Stack
+Generate a local secret with:
 
-| Layer | Technology |
-|-------|-----------|
-| Backend | Python 3.x, Flask 3.0 |
-| AI | OpenAI GPT-4o-mini (via OpenAI Python SDK) |
-| Database | SQLite (via Python `sqlite3`) |
-| Auth | Flask sessions + Werkzeug password hashing |
-| PDF Parsing | PyPDF2 |
-| Frontend | HTML5, Vanilla CSS, Vanilla JavaScript |
-| Config | python-dotenv |
-
----
-
-## Project Architecture
-
-```
-NyayaAI/
-├── app.py                  # Main Flask application, routes, Jinja2 filters
-├── config.py               # Configuration class (loads from .env)
-├── requirements.txt        # Python dependencies
-├── .env.example            # Template for environment variables
-├── .gitignore              # Git exclusions
-├── README.md               # This file
-├── database/
-│   ├── db.py               # SQLite helper functions (CRUD)
-│   └── schema.sql          # Table definitions
-├── services/
-│   ├── ai_service.py       # OpenAI API integration
-│   └── document_service.py # PDF upload, text extraction
-├── templates/
-│   ├── layout.html         # Base template with navbar and flash messages
-│   ├── chat.html           # Main chat interface
-│   ├── login.html          # Login page
-│   ├── register.html       # Registration page
-│   ├── history.html        # Conversation history list
-│   ├── documents.html      # PDF upload and analysis results
-│   ├── legal_library.html  # Legal topic browser
-│   ├── profile.html        # User profile editor
-│   ├── 404.html            # 404 error page
-│   └── 500.html            # 500 error page
-└── static/
-    ├── css/style.css       # Application stylesheet
-    └── js/main.js          # Chat UI JavaScript
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
----
+The database defaults to `database/nyayaai.db`. Set `NYAYAAI_DATA_DIR` or `DATABASE_PATH` to move it. Uploads are held temporarily under `uploads/` during extraction and removed after processing; extracted text and document metadata are stored in SQLite.
 
-## Database Schema
+## Environment variables
 
-```sql
--- Users
-CREATE TABLE users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT UNIQUE NOT NULL,
-    email TEXT UNIQUE NOT NULL,
-    password_hash TEXT NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+| Variable | Required | Purpose |
+|---|---:|---|
+| `GROQ_API_KEY` | For AI features | Server-side Groq API key |
+| `GROQ_MODEL` | No | Model ID; defaults to `openai/gpt-oss-120b` |
+| `SECRET_KEY` | Production | Flask session signing key; required when `APP_ENV=production` |
+| `APP_ENV` | No | `development` locally; set to `production` when hosted |
+| `NYAYAAI_DATA_DIR` | No | Data directory; defaults to the project `database/` folder |
+| `DATABASE_PATH` | No | Explicit SQLite file path; takes precedence over the default |
+| `UPLOAD_FOLDER` | No | Temporary upload location; defaults to project `uploads/` |
+| `PORT` | No | Local port; hosting platforms provide this automatically |
 
--- Conversations (one per chat session, belongs to user)
-CREATE TABLE conversations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    title TEXT NOT NULL DEFAULT 'New Conversation',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-);
+## Deploying
 
--- Messages (individual chat messages)
-CREATE TABLE messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    conversation_id INTEGER NOT NULL,
-    role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
-    content TEXT NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
-);
+See [DEPLOYMENT.md](DEPLOYMENT.md) for Render setup, environment variables, persistent storage limits, and the exact start command. `wsgi.py` exports the Flask application as `wsgi:app` for Gunicorn.
+
+## Tests
+
+Run the available test suite with:
+
+```powershell
+python -m unittest discover -s tests -v
 ```
 
----
+## Security notes
 
-## OpenAI API Integration
+- Passwords are stored using Werkzeug's password hashing.
+- State-changing routes require a CSRF token.
+- Private chat and document queries are scoped to the signed-in user's ID.
+- SQL uses bound parameters.
+- File requests are limited to 10 MiB; accepted file extensions and basic PDF/DOCX structure are checked before extraction.
+- Production mode requires a secret key, disables Flask debug mode, and marks session cookies Secure, HttpOnly, and SameSite=Lax.
+- Never commit `.env`, API keys, the database, or user documents.
 
-NyayaAI uses the **OpenAI Python SDK** with `gpt-4o-mini`:
+## Project layout
 
-```python
-from openai import OpenAI
-from config import Config
-
-client = OpenAI(api_key=Config.OPENAI_API_KEY)
-
-response = client.chat.completions.create(
-    model="gpt-4o-mini",
-    messages=[
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": user_message}
-    ],
-    max_tokens=1500
-)
-
-answer = response.choices[0].message.content
+```text
+app.py                  Flask routes and application setup
+config.py               Environment-based configuration
+wsgi.py                 Production WSGI entry point
+render.yaml             Render demo service configuration
+requirements.txt        Runtime dependencies
+database/db.py          SQLite connection and data access helpers
+database/schema.sql     SQLite schema
+services/ai_service.py  Groq chat and document analysis
+services/legal_prompt.py Legal response instructions
+services/document_service.py Upload validation and text extraction
+templates/              Jinja pages
+static/                  CSS and browser JavaScript
+tests/                   Available automated tests
 ```
-
-The API key is **never** exposed in HTML, JavaScript, or browser requests — all calls are made server-side.
-
----
-
-## Installation
-
-### Prerequisites
-
-- Python 3.10+
-- An OpenAI API key from [platform.openai.com](https://platform.openai.com)
-
-### Steps
-
-```bash
-# 1. Clone the repository
-git clone https://github.com/madhukar2006/NyayaAI.git
-cd NyayaAI
-
-# 2. Create and activate a virtual environment
-python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# macOS/Linux:
-source .venv/bin/activate
-
-# 3. Install dependencies
-pip install -r requirements.txt
-
-# 4. Set up environment variables
-cp .env.example .env
-# Edit .env and add your actual Groq API key
-
-# 5. Run the application
-python app.py
-```
-
-Visit `http://localhost:5000` in your browser.
-
----
-
-## Environment Setup
-
-Create a `.env` file in the project root:
-
-```env
-OPENAI_API_KEY=sk-your-actual-openai-api-key-here
-SECRET_KEY=your-random-secret-key-here
-```
-
-> **Never commit your `.env` file.** It is excluded by `.gitignore`.
-
----
-
-## Usage
-
-1. **Register** — Create an account at `/register`
-2. **Login** — Sign in at `/login`
-3. **Chat** — Ask legal questions in plain language at `/chat`
-4. **History** — View and delete past conversations at `/history`
-5. **Documents** — Upload a PDF legal document for AI analysis at `/documents`
-6. **Legal Library** — Browse topic guides at `/legal-library`
-7. **Profile** — Update your username or email at `/profile`
-8. **Logout** — End your session at `/logout`
-
----
-
-## Security
-
-- Passwords stored as bcrypt hashes (via Werkzeug)
-- Flask session cookies (server-side session)
-- All private routes protected with `@login_required`
-- Conversation ownership verified on every request (users cannot access other users' data)
-- OpenAI API key loaded from environment — never exposed in frontend
-- Uploaded files sanitized with `werkzeug.utils.secure_filename`
-- File size limited to 5MB
-- PDF files deleted from server immediately after text extraction
-- `.env` excluded from Git via `.gitignore`
-- Internal errors never exposed to the user
-
----
-
-## Legal Disclaimer
-
-NyayaAI provides **general legal information only**. It is **not** a law firm and does not provide legal advice. No attorney-client relationship is created by using NyayaAI.
-
-For specific legal matters, always consult a qualified legal professional.
-
----
-
-## AI Assistance Disclosure
-
-This application uses OpenAI's language model (GPT-4o-mini) to generate responses. AI responses may contain inaccuracies. NyayaAI will never:
-- Invent laws, court cases, or legal citations
-- Guarantee legal outcomes
-- Claim to be a licensed lawyer
-
----
-
-## Future Scope
-
-- [ ] Support for more document types (DOCX, images via OCR)
-- [ ] Voice input support
-- [ ] Case tracking and reminders
-- [ ] Regional language support (Tamil, Telugu, Bengali, etc.)
-- [ ] Integration with official government legal portals
-- [ ] Lawyer directory / referral feature
-- [ ] Export conversation as PDF

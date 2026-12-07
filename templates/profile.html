@@ -21,6 +21,7 @@
                 </div>
 
                 <form method="POST" action="{{ url_for('profile') }}" class="standard-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="form-group">
                         <label for="username" class="form-label">Username</label>
                         <input type="text" id="username" name="username" class="form-control"
@@ -59,9 +60,10 @@
                             <strong>Password Authentication</strong>
                             <p class="text-muted text-sm">Your account is secured with standard cryptographic password hashing.</p>
                         </div>
-                        <a href="{{ url_for('logout') }}" class="btn btn-secondary btn-sm">
-                            Sign Out of Session
-                        </a>
+                        <form method="POST" action="{{ url_for('logout') }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-secondary btn-sm">Sign Out of Session</button>
+                        </form>
                     </div>
                 </div>
             </div>
@@ -107,10 +109,13 @@
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
                         <span>Upload Document</span>
                     </a>
-                    <a href="{{ url_for('logout') }}" class="btn btn-danger-subtle btn-full">
+                    <form method="POST" action="{{ url_for('logout') }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="btn btn-danger-subtle btn-full">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
                         <span>Logout</span>
-                    </a>
+                        </button>
+                    </form>
                 </div>
             </div>
         </div>

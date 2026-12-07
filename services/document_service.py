@@ -1,12 +1,12 @@
 import os
-import io
+import zipfile
 from werkzeug.utils import secure_filename
-from config import Config
+from flask import current_app
 
 
 def allowed_file(filename):
     """Check if file extension is allowed."""
-    return '.' in filename and filename.rsplit('.', 1)[1].lower() in Config.ALLOWED_EXTENSIONS
+    return bool(filename and '.' in filename and filename.rsplit('.', 1)[1].lower() in current_app.config['ALLOWED_EXTENSIONS'])
 
 
 def get_file_extension(filename):
@@ -18,18 +18,42 @@ def get_file_extension(filename):
 
 def save_uploaded_file(file):
     """Save uploaded file and return (filepath, filename)."""
-    os.makedirs(Config.UPLOAD_FOLDER, exist_ok=True)
+    upload_folder = current_app.config['UPLOAD_FOLDER']
+    os.makedirs(upload_folder, exist_ok=True)
     filename = secure_filename(file.filename)
+    if not filename or filename in ('.', '..'):
+        raise ValueError('Invalid filename')
     # Prevent overwriting by adding a prefix if file exists
     base, ext = os.path.splitext(filename)
-    filepath = os.path.join(Config.UPLOAD_FOLDER, filename)
+    filepath = os.path.join(upload_folder, filename)
     counter = 1
     while os.path.exists(filepath):
         filename = f"{base}_{counter}{ext}"
-        filepath = os.path.join(Config.UPLOAD_FOLDER, filename)
+        filepath = os.path.join(upload_folder, filename)
         counter += 1
     file.save(filepath)
     return filepath, filename
+
+
+def validate_file_content(filepath, extension):
+    """Reject obvious extension spoofing and oversized extracted content."""
+    if extension == 'pdf':
+        with open(filepath, 'rb') as uploaded:
+            if uploaded.read(5) != b'%PDF-':
+                return 'This file does not appear to be a valid PDF.'
+    elif extension == 'docx':
+        try:
+            with zipfile.ZipFile(filepath) as archive:
+                infos = archive.infolist()
+                total_size = sum(item.file_size for item in infos)
+                names = {item.filename for item in infos}
+                if len(infos) > 1000 or total_size > 20 * 1024 * 1024:
+                    return 'This Word document is too complex to process safely.'
+                if '[Content_Types].xml' not in names or 'word/document.xml' not in names:
+                    return 'This file does not appear to be a valid Word document.'
+        except (OSError, zipfile.BadZipFile):
+            return 'This file does not appear to be a valid Word document.'
+    return None
 
 
 def extract_text(filepath, filename):
@@ -57,11 +81,18 @@ def _extract_from_pdf(filepath):
         reader = PdfReader(filepath)
         if len(reader.pages) == 0:
             return None, 'The PDF appears to be empty.'
-        text = ''
+        if len(reader.pages) > 250:
+            return None, 'This PDF has too many pages to process (maximum 250).'
+        text_parts = []
+        remaining_chars = 200000
         for page in reader.pages:
             page_text = page.extract_text()
             if page_text:
-                text += page_text + '\n'
+                text_parts.append(page_text[:remaining_chars])
+                remaining_chars -= len(page_text)
+                if remaining_chars <= 0:
+                    break
+        text = '\n'.join(text_parts)
         if not text.strip():
             return None, 'Could not extract text from this PDF. It may be a scanned image (no selectable text).'
         return text.strip(), None
@@ -79,7 +110,7 @@ def _extract_from_docx(filepath):
         paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
         if not paragraphs:
             return None, 'The DOCX document appears to be empty or contains no readable text.'
-        return '\n'.join(paragraphs).strip(), None
+        return '\n'.join(paragraphs).strip()[:200000], None
     except ImportError:
         return None, 'DOCX support requires python-docx. Please run: pip install python-docx'
     except Exception as e:
@@ -93,7 +124,7 @@ def _extract_from_text(filepath):
             text = f.read()
         if not text.strip():
             return None, 'The file appears to be empty.'
-        return text.strip(), None
+        return text.strip()[:200000], None
     except Exception as e:
         return None, 'Error reading file: Could not read the text file.'
 

@@ -131,7 +131,7 @@
             const convId = this.dataset.id;
             if (!confirm('Are you sure you want to delete this conversation? This cannot be undone.')) return;
 
-            fetch(`/api/conversation/delete/${convId}`, { method: 'POST' })
+            fetch(`/api/conversation/delete/${convId}`, { method: 'POST', headers: { 'X-CSRF-Token': window.getCsrfToken() } })
             .then(res => res.json())
             .then(data => {
                 if (data.success) {
