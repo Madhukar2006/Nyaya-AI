@@ -306,6 +306,12 @@ LEGAL_TOPICS = {
 
 # ── Routes — Public ───────────────────────────────────────────────────────────
 
+@app.route('/health')
+def health():
+    # Lightweight check for Render/uptime monitors: no template or DB work.
+    return jsonify(status='ok'), 200
+
+
 @app.route('/')
 def index():
     if 'user_id' in session:
