@@ -289,3 +289,7 @@ This project is licensed under the **MIT License**. See the [LICENSE](LICENSE) f
 <p align="center">
   Built with ❤️ to make general legal information easier to explore.
 </p>
+
+## Health check
+
+`GET /health` returns `{"status": "ok"}` without loading templates or the database. Deployment platforms can use it as the health-check path (Render is already configured to do so in `render.yaml`).
