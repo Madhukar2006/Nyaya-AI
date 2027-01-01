@@ -446,8 +446,13 @@ def api_chat():
     if not isinstance(data, dict):
         return jsonify({'error': 'Invalid request.'}), 400
 
-    message_text = (data.get('message') or '').strip()
+    raw_message = data.get('message')
+    if raw_message is not None and not isinstance(raw_message, str):
+        return jsonify({'error': 'Message must be text.'}), 400
+    message_text = (raw_message or '').strip()
     conversation_id = data.get('conversation_id')
+    if isinstance(conversation_id, bool):
+        return jsonify({'error': 'Invalid conversation ID.'}), 400
     user_id = session['user_id']
 
     if not message_text:
