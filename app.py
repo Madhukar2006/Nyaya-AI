@@ -40,6 +40,14 @@ def inject_csrf_token():
     return {'csrf_token': _csrf_token}
 
 
+@app.after_request
+def add_security_headers(response):
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
+    response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+    return response
+
+
 @app.before_request
 def protect_state_changing_requests():
     if request.method not in ('POST', 'PUT', 'PATCH', 'DELETE'):
