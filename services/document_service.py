@@ -108,6 +108,12 @@ def _extract_from_docx(filepath):
         from docx import Document
         doc = Document(filepath)
         paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
+        # Legal documents often keep key terms in tables; include cell text too.
+        for table in doc.tables:
+            for row in table.rows:
+                cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+                if cells:
+                    paragraphs.append(' | '.join(cells))
         if not paragraphs:
             return None, 'The DOCX document appears to be empty or contains no readable text.'
         return '\n'.join(paragraphs).strip()[:200000], None
